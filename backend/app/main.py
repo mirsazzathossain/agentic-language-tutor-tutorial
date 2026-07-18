@@ -5,15 +5,18 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db.client import init_db, close_db
+from app.agent.checkpointer import init_checkpointer, close_checkpointer
 from app.routers import onboarding
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup: connect to DB. Shutdown: close pool."""
+    """Startup: connect to DB + checkpointer. Shutdown: close both."""
     await init_db()          # runs when server starts
+    init_checkpointer()      # opens the LangGraph checkpoint pool
     yield                    # server handles requests here
-    await close_db()         # runs when server stops
+    close_checkpointer()     # runs when server stops
+    await close_db()
 
 
 app = FastAPI(title="Agentic Language Tutor", lifespan=lifespan)

@@ -2,6 +2,20 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export type LanguageSuggestion = { code: string; label: string };
 
+// One id per onboarding session, stored so all agent calls for this
+// wizard share a thread_id — the backend checkpointer persists the
+// conversation across suggest-languages / translate / submit.
+function getSessionId(): string {
+  if (typeof window === "undefined") return "server";
+  const key = "onboarding_session_id";
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
 async function fetchWithRetry(url: string, options: RequestInit, retries = 3, delayMs = 2000): Promise<Response> {
   for (let i = 0; i < retries; i++) {
     try {
@@ -19,7 +33,9 @@ async function fetchWithRetry(url: string, options: RequestInit, retries = 3, de
 
 export async function suggestLanguages(): Promise<LanguageSuggestion[]> {
   try {
-    const res = await fetchWithRetry(`${API_BASE}/api/onboarding/suggest-languages`, { method: "POST" });
+    const res = await fetchWithRetry(`${API_BASE}/api/onboarding/suggest-languages`, {
+      method: "POST", headers: { "X-Session-Id": getSessionId() },
+    });
     if (!res.ok) throw new Error(`Failed: ${res.status}`);
     return res.json();
   } catch (err) {
@@ -31,7 +47,8 @@ export async function suggestLanguages(): Promise<LanguageSuggestion[]> {
 export async function translateStrings(language: string, strings: string[]): Promise<Record<string, string>> {
   try {
     const res = await fetchWithRetry(`${API_BASE}/api/onboarding/translate`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Session-Id": getSessionId() },
       body: JSON.stringify({ language, strings }),
     });
     if (!res.ok) throw new Error(`Failed: ${res.status}`);
@@ -53,7 +70,9 @@ export async function submitOnboarding(data: Record<string, unknown>): Promise<{
   const payload: Record<string, unknown> = {};
   for (const [camel, snake] of Object.entries(keyMap)) { if (camel in data) payload[snake] = data[camel]; }
   const res = await fetchWithRetry(`${API_BASE}/api/onboarding/submit`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Session-Id": getSessionId() },
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`Submit failed: ${res.status}`);
   return res.json();

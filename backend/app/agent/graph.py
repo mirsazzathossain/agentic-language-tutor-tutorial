@@ -5,6 +5,7 @@ from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
 from app.config import get_llm
 from app.agent.state import AgentState
 from app.agent.tools import all_tools
+from app.agent.checkpointer import get_checkpointer
 
 SYSTEM_PROMPT = """You are a language tutor onboarding assistant with these tools:
 
@@ -75,4 +76,15 @@ graph.add_conditional_edges("agent", should_continue, {"tools": "tools", END: EN
 graph.add_edge("tools", "validate")      # tools → validate (new!)
 graph.add_edge("validate", "agent")      # validate → agent
 
-onboarding_agent = graph.compile()
+_compiled = None
+
+
+def get_agent():
+    """Compile the graph with the checkpointer on first use.
+    Deferred because the checkpointer's connection pool only opens
+    during app startup (see main.py's lifespan), after this module
+    is imported."""
+    global _compiled
+    if _compiled is None:
+        _compiled = graph.compile(checkpointer=get_checkpointer())
+    return _compiled
