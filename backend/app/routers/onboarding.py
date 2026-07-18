@@ -2,7 +2,7 @@ import json
 from fastapi import APIRouter, HTTPException, Request
 from app.db.client import get_pool
 from app.models.onboarding import OnboardingProfile
-from app.agent.graph import onboarding_agent
+from app.agent.graph import get_agent
 from app.harness.runner import run_harness
 from app.harness.types import HarnessConfig
 from app.harness.guardrails import onboarding_input_guardrail, json_output_guardrail
@@ -55,6 +55,8 @@ def _verify_translate(result: dict) -> tuple[bool, str]:
 
 @router.post("/suggest-languages")
 async def suggest_languages(request: Request) -> list[dict]:
+    session_id = request.headers.get("x-session-id", "default")
+
     forwarded = request.headers.get("x-forwarded-for", "")
     client_ip = forwarded.split(",")[0].strip() if forwarded else ""
     if not client_ip:
@@ -68,7 +70,7 @@ async def suggest_languages(request: Request) -> list[dict]:
         f'"code" (ISO 639-1) and "label" (in native script). Include English first.'
     )
     result = run_harness(
-        agent=onboarding_agent, message=msg,
+        agent=get_agent(), message=msg, thread_id=session_id,
         config=HarnessConfig(
             input_guardrail=onboarding_input_guardrail,
             output_guardrail=json_output_guardrail,
@@ -82,6 +84,8 @@ async def suggest_languages(request: Request) -> list[dict]:
 
 @router.post("/translate")
 async def translate_ui(request: Request) -> dict:
+    session_id = request.headers.get("x-session-id", "default")
+
     body = await request.json()
     language = body.get("language", "English")
     strings = body.get("strings", [])
@@ -94,7 +98,7 @@ async def translate_ui(request: Request) -> dict:
         f"Strings: {json.dumps(strings, ensure_ascii=False)}"
     )
     result = run_harness(
-        agent=onboarding_agent, message=msg,
+        agent=get_agent(), message=msg, thread_id=session_id,
         config=HarnessConfig(
             input_guardrail=onboarding_input_guardrail,
             output_guardrail=json_output_guardrail,
@@ -107,7 +111,9 @@ async def translate_ui(request: Request) -> dict:
 
 
 @router.post("/submit")
-async def submit_onboarding(profile: OnboardingProfile) -> dict:
+async def submit_onboarding(profile: OnboardingProfile, request: Request) -> dict:
+    session_id = request.headers.get("x-session-id", "default")
+
     profile_dict = profile.model_dump()
     msg = (
         f"Do two things:\n1. Call save_profile with these fields\n"
@@ -116,7 +122,7 @@ async def submit_onboarding(profile: OnboardingProfile) -> dict:
         f'Return JSON with "profile_id" and "welcome".'
     )
     result = run_harness(
-        agent=onboarding_agent, message=msg,
+        agent=get_agent(), message=msg, thread_id=session_id,
         config=HarnessConfig(
             input_guardrail=onboarding_input_guardrail,
             output_guardrail=json_output_guardrail,
@@ -126,6 +132,33 @@ async def submit_onboarding(profile: OnboardingProfile) -> dict:
     if result.success:
         return json.loads(result.content)
     return {"profile_id": "error", "welcome": result.error or "Something went wrong."}
+
+
+@router.get("/debug/state/{session_id}")
+async def debug_state(session_id: str) -> dict:
+    """Inspect the checkpointed conversation for an onboarding session.
+    Dev/tutorial tool — not authenticated, don't ship this as-is."""
+    agent = get_agent()
+    config = {"configurable": {"thread_id": session_id}}
+    snapshot = agent.get_state(config)
+
+    if not snapshot or not snapshot.values:
+        return {"session_id": session_id, "found": False, "messages": []}
+
+    messages = snapshot.values.get("messages", [])
+    return {
+        "session_id": session_id,
+        "found": True,
+        "checkpoint_id": snapshot.config.get("configurable", {}).get("checkpoint_id"),
+        "message_count": len(messages),
+        "messages": [
+            {
+                "type": m.__class__.__name__,
+                "content": m.content if isinstance(m.content, str) else str(m.content),
+            }
+            for m in messages
+        ],
+    }
 
 
 @router.get("/{profile_id}")

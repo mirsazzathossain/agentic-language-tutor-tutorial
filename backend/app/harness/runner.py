@@ -8,11 +8,15 @@ from app.harness.context import prune_messages
 def run_harness(
     agent: CompiledStateGraph,
     message: str,
+    thread_id: str,
     config: HarnessConfig | None = None,
 ) -> HarnessResult:
-    """Run an agent with guardrails, context pruning, and retry."""
+    """Run an agent with guardrails, context pruning, and retry.
+    thread_id groups this call with prior calls in the same onboarding
+    session so the checkpointer can persist and resume the conversation."""
     cfg = config or HarnessConfig()
     result = HarnessResult(success=False)
+    graph_config = {"configurable": {"thread_id": thread_id}}
 
     # 1. Input guardrail
     if cfg.input_guardrail:
@@ -33,7 +37,7 @@ def run_harness(
 
         # 3. Run agent
         try:
-            output = agent.invoke({"messages": pruned})
+            output = agent.invoke({"messages": pruned, "session_id": thread_id}, config=graph_config)
         except Exception as e:
             result.error = f"Agent error: {e}"
             print(f"[harness] Agent error: {e}")
