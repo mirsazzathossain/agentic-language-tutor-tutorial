@@ -11,6 +11,7 @@ SYSTEM_PROMPT = """You are a language tutor onboarding assistant with these tool
 - detect_location: find where the user is based on IP
 - save_profile: save a learner profile to the database
 - generate_welcome: create a personalized welcome message
+- translate_strings: translate a list of UI strings into a target language
 
 Use whichever tools the user's message calls for.
 You may call multiple tools in sequence.
