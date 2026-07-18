@@ -18,19 +18,10 @@ export interface OnboardingState {
 }
 
 export const INITIAL_STATE: OnboardingState = {
-  purpose: null,
-  purposeDetail: "",
-  nativeLanguage: "",
-  interests: [],
-  priorExperience: "",
-  problemsFaced: "",
-  lookingFor: "",
-  lessonTypes: [],
-  timeBudget: null,
-  targetTimeframe: null,
-  skillEmphasis: [],
-  academicBackground: "",
-  selfReportedLevel: null,
+  purpose: null, purposeDetail: "", nativeLanguage: "", interests: [],
+  priorExperience: "", problemsFaced: "", lookingFor: "", lessonTypes: [],
+  timeBudget: null, targetTimeframe: null, skillEmphasis: [],
+  academicBackground: "", selfReportedLevel: null,
 };
 
 export const TOTAL_STEPS = 6;
@@ -38,4 +29,5 @@ export const TOTAL_STEPS = 6;
 export type StepProps = {
   state: OnboardingState;
   onChange: (updates: Partial<OnboardingState>) => void;
+  t: (english: string) => string;
 };

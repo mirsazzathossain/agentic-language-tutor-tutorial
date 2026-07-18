@@ -1,8 +1,7 @@
 import json
-
 from fastapi import APIRouter, HTTPException, Request
 from langchain_core.messages import HumanMessage
-
+from app.config import get_llm
 from app.db.client import get_pool
 from app.models.onboarding import OnboardingProfile
 from app.agent.graph import onboarding_agent
@@ -12,8 +11,6 @@ router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
 
 @router.post("/suggest-languages")
 async def suggest_languages(request: Request) -> list[dict]:
-    """Use the agent to detect location and suggest languages."""
-    # Get client IP (falls back to empty for Docker internal IPs)
     forwarded = request.headers.get("x-forwarded-for", "")
     client_ip = forwarded.split(",")[0].strip() if forwarded else ""
     if not client_ip:
@@ -24,48 +21,60 @@ async def suggest_languages(request: Request) -> list[dict]:
     msg = (
         f"Detect my location (IP: {client_ip}) and suggest 6-8 prominent "
         f"languages spoken nearby. Return a JSON array of objects with "
-        f'"code" (ISO 639-1) and "label" (in native script). '
-        f"Include English first."
+        f'"code" (ISO 639-1) and "label" (in native script). Include English first.'
     )
     result = onboarding_agent.invoke({"messages": [HumanMessage(content=msg)]})
-
-    last_msg = result["messages"][-1].content
     try:
-        return json.loads(last_msg)
+        return json.loads(result["messages"][-1].content)
     except json.JSONDecodeError:
         return [{"code": "en", "label": "English"}]
 
 
-@router.post("/submit")
-async def submit_onboarding(profile: OnboardingProfile) -> dict:
-    """Save the onboarding profile to PostgreSQL."""
-    pool = get_pool()
+@router.post("/translate")
+async def translate_ui(request: Request) -> dict:
+    """Direct LLM call to translate UI strings. Not a tool — no agent overhead."""
+    body = await request.json()
+    language = body.get("language", "English")
+    strings = body.get("strings", [])
+    if not strings:
+        return {}
 
-    row = await pool.fetchrow(
-        """
-        INSERT INTO profiles (
-            native_language, purpose, purpose_detail, interests,
-            prior_experience, problems_faced, looking_for, lesson_types,
-            time_budget, target_timeframe, skill_emphasis,
-            academic_background, self_reported_level
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-        RETURNING id
-        """,
-        profile.native_language, profile.purpose, profile.purpose_detail,
-        profile.interests, profile.prior_experience, profile.problems_faced,
-        profile.looking_for, profile.lesson_types, profile.time_budget,
-        profile.target_timeframe, profile.skill_emphasis,
-        profile.academic_background, profile.self_reported_level,
+    source = {s: s for s in strings}
+    llm = get_llm()
+    prompt = (
+        f"Translate the values of this JSON into {language}. "
+        f"Keep keys exactly as they are. Return ONLY the JSON object.\n\n"
+        f"{json.dumps(source, ensure_ascii=False)}"
     )
 
-    profile_id = str(row["id"])
-    print(f"\nProfile saved with id={profile_id}\n")
-    return {"status": "ok", "profile_id": profile_id}
+    for attempt in range(3):
+        try:
+            result = llm.invoke(prompt)
+            return json.loads(result.content)
+        except json.JSONDecodeError:
+            continue
+    return source
+
+
+@router.post("/submit")
+async def submit_onboarding(profile: OnboardingProfile) -> dict:
+    """Agent saves profile + generates welcome."""
+    profile_dict = profile.model_dump()
+    msg = (
+        f"Do two things:\n1. Call save_profile with these fields\n"
+        f"2. Call generate_welcome with the key fields\n\n"
+        f"Profile:\n{json.dumps(profile_dict)}\n\n"
+        f'Return JSON with "profile_id" and "welcome".'
+    )
+    result = onboarding_agent.invoke({"messages": [HumanMessage(content=msg)]})
+    try:
+        return json.loads(result["messages"][-1].content)
+    except json.JSONDecodeError:
+        return {"profile_id": "unknown", "welcome": result["messages"][-1].content}
 
 
 @router.get("/{profile_id}")
 async def get_profile(profile_id: str) -> dict:
-    """Retrieve a saved profile by ID."""
     pool = get_pool()
     row = await pool.fetchrow("SELECT * FROM profiles WHERE id = $1", profile_id)
     if not row:
