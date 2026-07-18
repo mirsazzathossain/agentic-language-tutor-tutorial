@@ -1,6 +1,5 @@
 import json
 from fastapi import APIRouter, HTTPException, Request
-from app.config import get_llm
 from app.db.client import get_pool
 from app.models.onboarding import OnboardingProfile
 from app.agent.graph import onboarding_agent
@@ -30,6 +29,25 @@ def _verify_submit(result: dict) -> tuple[bool, str]:
             return False, "Missing 'profile_id'"
         if "welcome" not in data:
             return False, "Missing 'welcome'"
+    except (json.JSONDecodeError, KeyError):
+        return False, "Not valid JSON"
+
+    save_calls = [tc for tc in result.get("tool_calls", []) if tc.get("name") == "save_profile"]
+    if not save_calls:
+        return False, "Database submission failed: save_profile was never called"
+
+    last_save = str(save_calls[-1].get("content", ""))
+    if "profile_id" not in last_save or "error" in last_save.lower():
+        return False, "Database submission failed: save_profile did not return a saved profile_id"
+
+    return True, ""
+
+
+def _verify_translate(result: dict) -> tuple[bool, str]:
+    try:
+        data = json.loads(result["content"])
+        if not isinstance(data, dict) or len(data) == 0:
+            return False, "Expected a non-empty JSON object"
         return True, ""
     except (json.JSONDecodeError, KeyError):
         return False, "Not valid JSON"
@@ -69,19 +87,23 @@ async def translate_ui(request: Request) -> dict:
     strings = body.get("strings", [])
     if not strings:
         return {}
-    source = {s: s for s in strings}
-    llm = get_llm()
-    prompt = (
-        f"Translate the values of this JSON into {language}. "
-        f"Keep keys exactly as they are. Return ONLY the JSON object.\n\n"
-        f"{json.dumps(source, ensure_ascii=False)}"
+
+    msg = (
+        f"Call translate_strings with language={language!r} and these strings, "
+        f"then return ONLY the resulting JSON object.\n\n"
+        f"Strings: {json.dumps(strings, ensure_ascii=False)}"
     )
-    for attempt in range(3):
-        try:
-            return json.loads(llm.invoke(prompt).content)
-        except json.JSONDecodeError:
-            print(f"[harness] Translate retry {attempt + 1}")
-    return source
+    result = run_harness(
+        agent=onboarding_agent, message=msg,
+        config=HarnessConfig(
+            input_guardrail=onboarding_input_guardrail,
+            output_guardrail=json_output_guardrail,
+            verify_fn=_verify_translate, max_retries=3,
+        ),
+    )
+    if result.success:
+        return json.loads(result.content)
+    return {s: s for s in strings}
 
 
 @router.post("/submit")
