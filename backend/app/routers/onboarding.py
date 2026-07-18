@@ -1,12 +1,38 @@
 import json
 from fastapi import APIRouter, HTTPException, Request
-from langchain_core.messages import HumanMessage
 from app.config import get_llm
 from app.db.client import get_pool
 from app.models.onboarding import OnboardingProfile
 from app.agent.graph import onboarding_agent
+from app.harness.runner import run_harness
+from app.harness.types import HarnessConfig
+from app.harness.guardrails import onboarding_input_guardrail, json_output_guardrail
 
 router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
+
+
+def _verify_languages(result: dict) -> tuple[bool, str]:
+    try:
+        items = json.loads(result["content"])
+        if not isinstance(items, list) or len(items) == 0:
+            return False, "Expected a non-empty JSON array"
+        if not all("code" in i and "label" in i for i in items):
+            return False, "Each item needs 'code' and 'label'"
+        return True, ""
+    except (json.JSONDecodeError, KeyError):
+        return False, "Not valid JSON"
+
+
+def _verify_submit(result: dict) -> tuple[bool, str]:
+    try:
+        data = json.loads(result["content"])
+        if "profile_id" not in data:
+            return False, "Missing 'profile_id'"
+        if "welcome" not in data:
+            return False, "Missing 'welcome'"
+        return True, ""
+    except (json.JSONDecodeError, KeyError):
+        return False, "Not valid JSON"
 
 
 @router.post("/suggest-languages")
@@ -23,22 +49,26 @@ async def suggest_languages(request: Request) -> list[dict]:
         f"languages spoken nearby. Return a JSON array of objects with "
         f'"code" (ISO 639-1) and "label" (in native script). Include English first.'
     )
-    result = onboarding_agent.invoke({"messages": [HumanMessage(content=msg)]})
-    try:
-        return json.loads(result["messages"][-1].content)
-    except json.JSONDecodeError:
-        return [{"code": "en", "label": "English"}]
+    result = run_harness(
+        agent=onboarding_agent, message=msg,
+        config=HarnessConfig(
+            input_guardrail=onboarding_input_guardrail,
+            output_guardrail=json_output_guardrail,
+            verify_fn=_verify_languages, max_retries=3,
+        ),
+    )
+    if result.success:
+        return json.loads(result.content)
+    return [{"code": "en", "label": "English"}]
 
 
 @router.post("/translate")
 async def translate_ui(request: Request) -> dict:
-    """Direct LLM call to translate UI strings. Not a tool — no agent overhead."""
     body = await request.json()
     language = body.get("language", "English")
     strings = body.get("strings", [])
     if not strings:
         return {}
-
     source = {s: s for s in strings}
     llm = get_llm()
     prompt = (
@@ -46,19 +76,16 @@ async def translate_ui(request: Request) -> dict:
         f"Keep keys exactly as they are. Return ONLY the JSON object.\n\n"
         f"{json.dumps(source, ensure_ascii=False)}"
     )
-
     for attempt in range(3):
         try:
-            result = llm.invoke(prompt)
-            return json.loads(result.content)
+            return json.loads(llm.invoke(prompt).content)
         except json.JSONDecodeError:
-            continue
+            print(f"[harness] Translate retry {attempt + 1}")
     return source
 
 
 @router.post("/submit")
 async def submit_onboarding(profile: OnboardingProfile) -> dict:
-    """Agent saves profile + generates welcome."""
     profile_dict = profile.model_dump()
     msg = (
         f"Do two things:\n1. Call save_profile with these fields\n"
@@ -66,11 +93,17 @@ async def submit_onboarding(profile: OnboardingProfile) -> dict:
         f"Profile:\n{json.dumps(profile_dict)}\n\n"
         f'Return JSON with "profile_id" and "welcome".'
     )
-    result = onboarding_agent.invoke({"messages": [HumanMessage(content=msg)]})
-    try:
-        return json.loads(result["messages"][-1].content)
-    except json.JSONDecodeError:
-        return {"profile_id": "unknown", "welcome": result["messages"][-1].content}
+    result = run_harness(
+        agent=onboarding_agent, message=msg,
+        config=HarnessConfig(
+            input_guardrail=onboarding_input_guardrail,
+            output_guardrail=json_output_guardrail,
+            verify_fn=_verify_submit, max_retries=3,
+        ),
+    )
+    if result.success:
+        return json.loads(result.content)
+    return {"profile_id": "error", "welcome": result.error or "Something went wrong."}
 
 
 @router.get("/{profile_id}")

@@ -2,9 +2,24 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export type LanguageSuggestion = { code: string; label: string };
 
+async function fetchWithRetry(url: string, options: RequestInit, retries = 3, delayMs = 2000): Promise<Response> {
+  for (let i = 0; i < retries; i++) {
+    try {
+      const res = await fetch(url, options);
+      if (res.ok) return res;
+      if (res.status >= 500 && i < retries - 1) { await new Promise((r) => setTimeout(r, delayMs)); continue; }
+      return res;
+    } catch (err) {
+      if (i < retries - 1) { await new Promise((r) => setTimeout(r, delayMs)); continue; }
+      throw err;
+    }
+  }
+  throw new Error("fetchWithRetry: exhausted retries");
+}
+
 export async function suggestLanguages(): Promise<LanguageSuggestion[]> {
   try {
-    const res = await fetch(`${API_BASE}/api/onboarding/suggest-languages`, { method: "POST" });
+    const res = await fetchWithRetry(`${API_BASE}/api/onboarding/suggest-languages`, { method: "POST" });
     if (!res.ok) throw new Error(`Failed: ${res.status}`);
     return res.json();
   } catch (err) {
@@ -15,9 +30,8 @@ export async function suggestLanguages(): Promise<LanguageSuggestion[]> {
 
 export async function translateStrings(language: string, strings: string[]): Promise<Record<string, string>> {
   try {
-    const res = await fetch(`${API_BASE}/api/onboarding/translate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+    const res = await fetchWithRetry(`${API_BASE}/api/onboarding/translate`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ language, strings }),
     });
     if (!res.ok) throw new Error(`Failed: ${res.status}`);
@@ -37,10 +51,8 @@ export async function submitOnboarding(data: Record<string, unknown>): Promise<{
     academicBackground: "academic_background", selfReportedLevel: "self_reported_level",
   };
   const payload: Record<string, unknown> = {};
-  for (const [camel, snake] of Object.entries(keyMap)) {
-    if (camel in data) payload[snake] = data[camel];
-  }
-  const res = await fetch(`${API_BASE}/api/onboarding/submit`, {
+  for (const [camel, snake] of Object.entries(keyMap)) { if (camel in data) payload[snake] = data[camel]; }
+  const res = await fetchWithRetry(`${API_BASE}/api/onboarding/submit`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`Submit failed: ${res.status}`);
