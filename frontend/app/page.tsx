@@ -10,11 +10,15 @@ import { ExperienceForm } from "@/components/onboarding/ExperienceForm";
 import { LearningPlan } from "@/components/onboarding/LearningPlan";
 import { LevelSelect } from "@/components/onboarding/LevelSelect";
 import { ProfileSummary } from "@/components/onboarding/ProfileSummary";
+import { submitOnboarding } from "@/lib/api";
 import { INITIAL_STATE, TOTAL_STEPS, type OnboardingState } from "@/components/onboarding/types";
 
 export default function Home() {
   const [step, setStep] = useState(1);
   const [state, setState] = useState<OnboardingState>(INITIAL_STATE);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+
   const update = (changes: Partial<OnboardingState>) => setState((prev) => ({ ...prev, ...changes }));
 
   const canProceed: Record<number, boolean> = {
@@ -24,6 +28,19 @@ export default function Home() {
     4: true,
     5: !!state.timeBudget && !!state.targetTimeframe && state.skillEmphasis.length > 0,
     6: !!state.selfReportedLevel,
+  };
+
+  const handleSubmit = async () => {
+    setSubmitting(true);
+    try {
+      await submitOnboarding(state as unknown as Record<string, unknown>);
+      setSubmitted(true);
+    } catch (err) {
+      console.error("Submit failed:", err);
+      alert("Failed to submit. Is the backend running?");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const isResults = step > TOTAL_STEPS;
@@ -39,7 +56,7 @@ export default function Home() {
           {step === 4 && <ExperienceForm state={state} onChange={update} />}
           {step === 5 && <LearningPlan state={state} onChange={update} />}
           {step === 6 && <LevelSelect state={state} onChange={update} />}
-          {isResults && <ProfileSummary state={state} />}
+          {isResults && <ProfileSummary state={state} onSubmit={handleSubmit} submitting={submitting} submitted={submitted} />}
           {!isResults && (
             <NavButtons onBack={step > 1 ? () => setStep(step - 1) : undefined}
               onNext={() => setStep(step + 1)}
@@ -47,8 +64,8 @@ export default function Home() {
               nextDisabled={!canProceed[step]} showBack={step > 1} />
           )}
           {isResults && (
-            <div className="flex justify-end mt-4">
-              <button onClick={() => { setState(INITIAL_STATE); setStep(1); }}
+            <div className="flex justify-end gap-3 mt-4">
+              <button onClick={() => { setState(INITIAL_STATE); setStep(1); setSubmitted(false); }}
                 className="rounded-xl border border-zinc-300 px-5 py-3 text-sm font-bold text-zinc-700 hover:border-zinc-400 transition">
                 ↺ Start over
               </button>

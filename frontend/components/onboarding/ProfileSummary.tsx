@@ -9,12 +9,19 @@ function SummaryBox({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function ProfileSummary({ state: s }: { state: OnboardingState }) {
+type Props = {
+  state: OnboardingState;
+  onSubmit?: () => void;
+  submitting?: boolean;
+  submitted?: boolean;
+};
+
+export function ProfileSummary({ state: s, onSubmit, submitting, submitted }: Props) {
   return (
     <>
       <p className="text-xs font-mono uppercase tracking-wider text-violet-600 font-semibold mb-2">Your profile is ready</p>
       <h1 className="text-3xl font-serif font-semibold mb-2 text-zinc-900">Here is your learner profile</h1>
-      <p className="text-sm text-zinc-500 mb-6 max-w-md">This is what the tutor agent will know about you.</p>
+      <p className="text-sm text-zinc-500 mb-6 max-w-md">Review everything below, then submit.</p>
       <div className="grid grid-cols-2 gap-3 mb-6">
         <SummaryBox label="Purpose" value={s.purpose || s.purposeDetail || "—"} />
         <SummaryBox label="Native Language" value={s.nativeLanguage || "—"} />
@@ -30,10 +37,14 @@ export function ProfileSummary({ state: s }: { state: OnboardingState }) {
           ))}
         </div>
       )}
-      <div className="rounded-2xl bg-indigo-950 p-5">
-        <p className="text-xs font-mono uppercase tracking-wider text-blue-400 font-semibold mb-2">What happens next</p>
-        <p className="text-sm text-indigo-200">In the next steps we will send this profile to a backend, store it in a database, and let an AI agent use it to generate your first personalized lesson.</p>
-      </div>
+      {onSubmit && (
+        <button onClick={onSubmit} disabled={submitting || submitted}
+          className={`w-full rounded-xl px-5 py-3 text-sm font-bold transition ${
+            submitted ? "bg-green-600 text-white" : submitting ? "bg-zinc-300 text-zinc-500 cursor-wait" : "bg-violet-600 text-white hover:bg-violet-700"
+          }`}>
+          {submitted ? "✓ Profile submitted!" : submitting ? "Submitting..." : "Submit profile →"}
+        </button>
+      )}
     </>
   );
 }
