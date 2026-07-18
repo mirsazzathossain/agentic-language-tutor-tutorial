@@ -1,3 +1,5 @@
+import json
+
 import httpx
 from langchain_core.tools import tool
 
@@ -78,4 +80,24 @@ Keep it to 2-3 sentences. Be encouraging. Return ONLY the message."""
     return llm.invoke(prompt).content
 
 
-all_tools = [detect_location, save_profile, generate_welcome]
+@tool
+def translate_strings(language: str, strings: list[str]) -> dict:
+    """Translate a list of UI strings into the target language.
+    Returns a dict mapping each original English string to its translation."""
+    if not strings:
+        return {}
+
+    source = {s: s for s in strings}
+    llm = get_llm()
+    prompt = (
+        f"Translate the values of this JSON into {language}. "
+        f"Keep keys exactly as they are. Return ONLY the JSON object.\n\n"
+        f"{json.dumps(source, ensure_ascii=False)}"
+    )
+    try:
+        return json.loads(llm.invoke(prompt).content)
+    except json.JSONDecodeError:
+        return source
+
+
+all_tools = [detect_location, save_profile, generate_welcome, translate_strings]

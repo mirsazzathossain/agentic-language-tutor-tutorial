@@ -1,7 +1,6 @@
 import json
 from fastapi import APIRouter, HTTPException, Request
 from langchain_core.messages import HumanMessage
-from app.config import get_llm
 from app.db.client import get_pool
 from app.models.onboarding import OnboardingProfile
 from app.agent.graph import onboarding_agent
@@ -32,28 +31,23 @@ async def suggest_languages(request: Request) -> list[dict]:
 
 @router.post("/translate")
 async def translate_ui(request: Request) -> dict:
-    """Direct LLM call to translate UI strings. Not a tool — no agent overhead."""
+    """Agent-driven translation via the translate_strings tool."""
     body = await request.json()
     language = body.get("language", "English")
     strings = body.get("strings", [])
     if not strings:
         return {}
 
-    source = {s: s for s in strings}
-    llm = get_llm()
-    prompt = (
-        f"Translate the values of this JSON into {language}. "
-        f"Keep keys exactly as they are. Return ONLY the JSON object.\n\n"
-        f"{json.dumps(source, ensure_ascii=False)}"
+    msg = (
+        f"Call translate_strings with language={language!r} and these strings, "
+        f"then return ONLY the resulting JSON object.\n\n"
+        f"Strings: {json.dumps(strings, ensure_ascii=False)}"
     )
-
-    for attempt in range(3):
-        try:
-            result = llm.invoke(prompt)
-            return json.loads(result.content)
-        except json.JSONDecodeError:
-            continue
-    return source
+    result = onboarding_agent.invoke({"messages": [HumanMessage(content=msg)]})
+    try:
+        return json.loads(result["messages"][-1].content)
+    except json.JSONDecodeError:
+        return {s: s for s in strings}
 
 
 @router.post("/submit")
